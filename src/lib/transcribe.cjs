@@ -2,6 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const OpenAI = require("openai");
 const { exportMp3ForApi, sliceWav, probeDurationSec } = require("./ffmpeg.cjs");
+const { explainOpenAiError } = require("./openaiErrors.cjs");
 
 const MAX_UPLOAD_BYTES = 24 * 1024 * 1024;
 const CHUNK_SEC = 10 * 60;
@@ -64,13 +65,18 @@ async function transcribeWav(client, wavPath, workDir, onProgress) {
 }
 
 async function transcribeFile(client, filePath) {
-  const response = await client.audio.transcriptions.create({
-    file: fs.createReadStream(filePath),
-    model: "whisper-1",
-    language: "ja",
-    response_format: "verbose_json",
-    timestamp_granularities: ["segment"],
-  });
+  let response;
+  try {
+    response = await client.audio.transcriptions.create({
+      file: fs.createReadStream(filePath),
+      model: "whisper-1",
+      language: "ja",
+      response_format: "verbose_json",
+      timestamp_granularities: ["segment"],
+    });
+  } catch (err) {
+    throw new Error(explainOpenAiError(err));
+  }
 
   const segments = (response.segments || []).map((s) => ({
     start: Number(s.start) || 0,

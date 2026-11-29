@@ -32,6 +32,12 @@ async function loadSettings() {
   $("cfg-merge-pad").value = cfg.mergePadMs;
 }
 
+function cleanIpcError(err) {
+  const raw = err && (err.message || String(err));
+  const m = String(raw).match(/Error invoking remote method '[^']+': Error: (.+)$/s);
+  return (m && m[1]) || raw || String(err);
+}
+
 $("btn-save-config").addEventListener("click", async () => {
   try {
     await window.api.saveConfig({
@@ -44,7 +50,21 @@ $("btn-save-config").addEventListener("click", async () => {
     });
     $("cfg-status").textContent = "保存しました";
   } catch (err) {
-    $("cfg-status").textContent = err.message || String(err);
+    $("cfg-status").textContent = cleanIpcError(err);
+  }
+});
+
+$("btn-test-openai").addEventListener("click", async () => {
+  $("cfg-status").textContent = "接続テスト中…";
+  try {
+    // Save key first so the test uses what is on screen
+    await window.api.saveConfig({
+      openaiApiKey: $("cfg-api-key").value.trim(),
+    });
+    const result = await window.api.testOpenAi();
+    $("cfg-status").textContent = result.message || "OK";
+  } catch (err) {
+    $("cfg-status").textContent = cleanIpcError(err);
   }
 });
 
@@ -75,7 +95,7 @@ $("btn-run").addEventListener("click", async () => {
     await openProjectDir(result.projectDir);
     showTab("viewer");
   } catch (err) {
-    $("progress-text").textContent = err.message || String(err);
+    $("progress-text").textContent = cleanIpcError(err);
   } finally {
     $("btn-run").disabled = false;
     if (state.offProgress) {

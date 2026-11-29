@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld("api", {
   openAudio: () => ipcRenderer.invoke("dialog:openAudio"),
   openProject: () => ipcRenderer.invoke("dialog:openProject"),
   runPipeline: (sourceFile) => ipcRenderer.invoke("pipeline:run", { sourceFile }),
+  testOpenAi: () => ipcRenderer.invoke("openai:test"),
   onPipelineProgress: (handler) => {
     const listener = (_e, payload) => handler(payload);
     ipcRenderer.on("pipeline:progress", listener);

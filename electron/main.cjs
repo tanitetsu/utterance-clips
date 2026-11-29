@@ -92,18 +92,38 @@ ipcMain.handle("dialog:openProject", async () => {
 });
 
 ipcMain.handle("pipeline:run", async (_e, { sourceFile }) => {
+  const { explainOpenAiError } = require("../src/lib/openaiErrors.cjs");
   const cfg = loadConfig(userDataDir());
   if (!cfg.openaiApiKey) throw new Error("先に設定で OpenAI API キーを保存してください");
-  return runPipeline({
-    sourceFile,
-    outputRoot: cfg.outputRoot,
-    apiKey: cfg.openaiApiKey,
-    longSilenceSec: cfg.longSilenceSec,
-    keepSilenceSec: cfg.keepSilenceSec,
-    silenceDb: cfg.silenceDb,
-    titleMaxChars: cfg.titleMaxChars,
-    onProgress: sendProgress,
-  });
+  try {
+    return await runPipeline({
+      sourceFile,
+      outputRoot: cfg.outputRoot,
+      apiKey: cfg.openaiApiKey,
+      longSilenceSec: cfg.longSilenceSec,
+      keepSilenceSec: cfg.keepSilenceSec,
+      silenceDb: cfg.silenceDb,
+      titleMaxChars: cfg.titleMaxChars,
+      onProgress: sendProgress,
+    });
+  } catch (err) {
+    throw new Error(explainOpenAiError(err));
+  }
+});
+
+ipcMain.handle("openai:test", async () => {
+  const { explainOpenAiError } = require("../src/lib/openaiErrors.cjs");
+  const OpenAI = require("openai");
+  const cfg = loadConfig(userDataDir());
+  if (!cfg.openaiApiKey) throw new Error("先に設定で OpenAI API キーを保存してください");
+  try {
+    const client = new OpenAI({ apiKey: cfg.openaiApiKey });
+    // Lightweight auth/network check (no audio upload)
+    await client.models.list();
+    return { ok: true, message: "OpenAI に接続できました" };
+  } catch (err) {
+    throw new Error(explainOpenAiError(err));
+  }
 });
 
 ipcMain.handle("project:list", async (_e, projectDir) => listActiveForUi(projectDir));
