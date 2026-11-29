@@ -3,7 +3,15 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { emptyMeta, writeMeta, readMeta, makeTitle, nextSegmentId, activeSegments } = require("../src/lib/meta.cjs");
+const {
+  emptyMeta,
+  writeMeta,
+  readMeta,
+  makeTitle,
+  nextSegmentId,
+  activeSegments,
+  summarizeSegments,
+} = require("../src/lib/meta.cjs");
 
 test("makeTitle truncates", () => {
   assert.equal(makeTitle("短い"), "短い");
@@ -19,4 +27,30 @@ test("meta roundtrip and next id", () => {
   const loaded = readMeta(dir);
   assert.equal(activeSegments(loaded).length, 1);
   assert.equal(nextSegmentId(loaded), "003");
+  const summary = summarizeSegments(loaded);
+  assert.equal(summary.total, 2);
+  assert.equal(summary.active, 1);
+  assert.equal(summary.deleted, 1);
+});
+
+test("missing status is normalized to active on read", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "uc-meta-"));
+  const file = path.join(dir, "meta.json");
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      version: 1,
+      segments: [{ id: "010", file: "audio/010.wav", title: "n", text: "n" }],
+    }),
+    "utf8",
+  );
+  const loaded = readMeta(dir);
+  assert.equal(loaded.segments[0].status, "active");
+  assert.equal(activeSegments(loaded).length, 1);
+});
+
+test("invalid meta.json throws a clear error", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "uc-meta-"));
+  fs.writeFileSync(path.join(dir, "meta.json"), "{not-json", "utf8");
+  assert.throws(() => readMeta(dir), /形式が不正/);
 });

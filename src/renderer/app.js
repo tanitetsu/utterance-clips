@@ -3,6 +3,7 @@ const state = {
   lastProjectDir: null,
   projectDir: null,
   segments: [],
+  diagnostics: null,
   index: 0,
   offProgress: null,
 };
@@ -112,9 +113,24 @@ $("btn-open-result").addEventListener("click", async () => {
   if (state.lastProjectDir) await window.api.revealProject(state.lastProjectDir);
 });
 
+function formatEmptyDiagnostics(diag) {
+  if (!diag) return "表示できる文がありません";
+  const total = diag.total ?? 0;
+  if (total === 0) {
+    return "meta.json はあるがセグメントが0件です。別の処理済みフォルダを開いてください";
+  }
+  const parts = [`meta.json はあるが active セグメントが0件（全${total}件中）`];
+  if (diag.deleted) parts.push(`削除 ${diag.deleted}`);
+  if (diag.merged) parts.push(`結合済み ${diag.merged}`);
+  if (diag.other) parts.push(`その他 ${diag.other}`);
+  if (diag.audioDirExists === false) parts.push("audio フォルダなし");
+  return parts.join(" / ");
+}
+
 async function applyProjectPayload(payload) {
-  state.projectDir = payload.meta.projectDir || state.projectDir;
+  state.projectDir = (payload.meta && payload.meta.projectDir) || state.projectDir;
   state.segments = payload.segments || [];
+  state.diagnostics = payload.diagnostics || null;
   if (state.index >= state.segments.length) state.index = Math.max(0, state.segments.length - 1);
   $("project-path").textContent = state.projectDir || "";
   renderList();
@@ -131,17 +147,48 @@ $("btn-open-project").addEventListener("click", async () => {
   try {
     const payload = await window.api.openProject();
     if (!payload) return;
-    state.projectDir = payload.meta.projectDir;
+    state.projectDir = (payload.meta && payload.meta.projectDir) || state.projectDir;
     state.index = 0;
     await applyProjectPayload(payload);
   } catch (err) {
-    $("viewer-status").textContent = err.message || String(err);
+    const msg = cleanIpcError(err);
+    state.projectDir = null;
+    state.segments = [];
+    state.diagnostics = null;
+    state.index = 0;
+    $("project-path").textContent = msg;
+    $("viewer-status").textContent = msg;
+    const empty = $("list-empty");
+    if (empty) {
+      empty.hidden = false;
+      empty.textContent = msg;
+    }
+    $("segment-list").innerHTML = "";
+    ["btn-prev", "btn-play", "btn-next", "btn-save-title", "btn-delete", "btn-merge"].forEach(
+      (id) => ($(id).disabled = true),
+    );
+    $("title-input").value = "";
+    $("title-input").disabled = true;
+    $("text-view").value = "";
+    $("player").removeAttribute("src");
   }
 });
 
 function renderList() {
   const ul = $("segment-list");
+  const empty = $("list-empty");
   ul.innerHTML = "";
+  if (!state.segments.length) {
+    if (empty) {
+      empty.hidden = false;
+      empty.textContent = state.projectDir
+        ? formatEmptyDiagnostics(state.diagnostics)
+        : "フォルダを開くと文一覧が表示されます";
+    }
+    scrollActiveIntoView();
+    return;
+  }
+  if (empty) empty.hidden = true;
   state.segments.forEach((seg, i) => {
     const li = document.createElement("li");
     li.dataset.index = String(i);
@@ -182,7 +229,9 @@ function selectIndex(i, autoplay = false) {
     ["btn-prev", "btn-play", "btn-next", "btn-save-title", "btn-delete", "btn-merge"].forEach(
       (id) => ($(id).disabled = true),
     );
-    $("viewer-status").textContent = "表示できる文がありません";
+    $("viewer-status").textContent = state.projectDir
+      ? formatEmptyDiagnostics(state.diagnostics)
+      : "フォルダ未選択";
     renderList();
     return;
   }
@@ -247,7 +296,7 @@ $("btn-save-title").addEventListener("click", async () => {
     await applyProjectPayload(payload);
     $("viewer-status").textContent = "タイトルを保存しました";
   } catch (err) {
-    $("viewer-status").textContent = err.message || String(err);
+    $("viewer-status").textContent = cleanIpcError(err);
   }
 });
 
@@ -259,7 +308,7 @@ $("btn-delete").addEventListener("click", async () => {
     const payload = await window.api.deleteSegment(state.projectDir, seg.id);
     await applyProjectPayload(payload);
   } catch (err) {
-    $("viewer-status").textContent = err.message || String(err);
+    $("viewer-status").textContent = cleanIpcError(err);
   }
 });
 
@@ -276,10 +325,10 @@ $("btn-merge").addEventListener("click", async () => {
     await applyProjectPayload(payload);
     $("viewer-status").textContent = "結合しました（新規ファイル）";
   } catch (err) {
-    $("viewer-status").textContent = err.message || String(err);
+    $("viewer-status").textContent = cleanIpcError(err);
   }
 });
 
 loadSettings().catch((err) => {
-  $("cfg-status").textContent = err.message || String(err);
+  $("cfg-status").textContent = cleanIpcError(err);
 });

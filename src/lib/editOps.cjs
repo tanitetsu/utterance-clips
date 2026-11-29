@@ -4,6 +4,8 @@ const {
   readMeta,
   writeMeta,
   activeSegments,
+  isActiveStatus,
+  summarizeSegments,
   nextSegmentId,
   makeTitle,
 } = require("./meta.cjs");
@@ -29,7 +31,7 @@ function archiveFile(projectDir, relFile) {
 
 function updateTitle(projectDir, segmentId, title) {
   const meta = readMeta(projectDir);
-  const seg = meta.segments.find((s) => s.id === segmentId && s.status === "active");
+  const seg = meta.segments.find((s) => s.id === segmentId && isActiveStatus(s.status));
   if (!seg) throw new Error(`セグメントが見つかりません: ${segmentId}`);
   seg.title = String(title || "").trim() || makeTitle(seg.text);
   writeMeta(projectDir, meta);
@@ -38,7 +40,7 @@ function updateTitle(projectDir, segmentId, title) {
 
 function deleteSegment(projectDir, segmentId) {
   const meta = readMeta(projectDir);
-  const seg = meta.segments.find((s) => s.id === segmentId && s.status === "active");
+  const seg = meta.segments.find((s) => s.id === segmentId && isActiveStatus(s.status));
   if (!seg) throw new Error(`セグメントが見つかりません: ${segmentId}`);
   seg.status = "deleted";
   if (seg.file) {
@@ -117,16 +119,32 @@ async function mergeSegments(projectDir, leftId, rightId, { padMs = 200, titleMa
 }
 
 function listActiveForUi(projectDir) {
+  if (!projectDir || !fs.existsSync(projectDir)) {
+    throw new Error(`フォルダが見つかりません: ${projectDir || "(空)"}`);
+  }
+  const metaPath = path.join(projectDir, "meta.json");
+  if (!fs.existsSync(metaPath)) {
+    throw new Error(`このフォルダに meta.json がありません: ${projectDir}`);
+  }
   const meta = readMeta(projectDir);
+  const counts = summarizeSegments(meta);
+  const audioDir = path.join(projectDir, "audio");
+  const active = activeSegments(meta);
   return {
     meta: { ...meta, projectDir },
-    segments: activeSegments(meta).map((s) => ({
+    segments: active.map((s) => ({
       id: s.id,
       title: s.title,
       text: s.text,
       file: s.file,
-      absFile: path.join(projectDir, s.file),
+      absFile: path.join(projectDir, s.file || ""),
     })),
+    diagnostics: {
+      projectDir,
+      metaPath,
+      audioDirExists: fs.existsSync(audioDir),
+      ...counts,
+    },
   };
 }
 

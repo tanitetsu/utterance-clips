@@ -175,6 +175,7 @@ h1 {
 .list-pane {
   display: flex;
   flex-direction: column;
+  min-height: 180px;
 }
 
 .detail-pane {
@@ -183,12 +184,19 @@ h1 {
   overflow: auto;
 }
 
+.list-empty {
+  margin: 0.4rem 0.5rem 0.6rem;
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
 #segment-list {
   list-style: none;
   margin: 0;
   padding: 0;
   flex: 1;
-  min-height: 0;
+  min-height: 120px;
   overflow: auto;
   overscroll-behavior: contain;
 }

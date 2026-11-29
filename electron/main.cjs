@@ -80,15 +80,11 @@ ipcMain.handle("dialog:openAudio", async () => {
 
 ipcMain.handle("dialog:openProject", async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: "処理済みフォルダを開く",
+    title: "処理済みフォルダを開く（meta.json があるフォルダ）",
     properties: ["openDirectory"],
   });
   if (result.canceled || !result.filePaths[0]) return null;
-  const dir = result.filePaths[0];
-  if (!fs.existsSync(path.join(dir, "meta.json"))) {
-    throw new Error("このフォルダに meta.json がありません");
-  }
-  return listActiveForUi(dir);
+  return listActiveForUi(result.filePaths[0]);
 });
 
 ipcMain.handle("pipeline:run", async (_e, { sourceFile }) => {

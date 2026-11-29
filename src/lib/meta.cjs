@@ -17,7 +17,28 @@ function readMeta(projectDir) {
   if (!fs.existsSync(file)) {
     throw new Error(`meta.json がありません: ${file}`);
   }
-  return JSON.parse(fs.readFileSync(file, "utf8"));
+  const raw = fs.readFileSync(file, "utf8");
+  // Windows Notepad などが付ける BOM を除去
+  const text = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
+  let meta;
+  try {
+    meta = JSON.parse(text);
+  } catch (err) {
+    throw new Error(`meta.json の形式が不正です: ${err.message}`);
+  }
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) {
+    throw new Error("meta.json の形式が不正です（オブジェクトではありません）");
+  }
+  if (!Array.isArray(meta.segments)) {
+    meta.segments = [];
+  }
+  // status 未設定は視聴対象として扱う（旧データ・手編集への耐性）
+  for (const seg of meta.segments) {
+    if (seg && (seg.status == null || seg.status === "")) {
+      seg.status = "active";
+    }
+  }
+  return meta;
 }
 
 function writeMeta(projectDir, meta) {
@@ -29,8 +50,28 @@ function writeMeta(projectDir, meta) {
   return meta;
 }
 
+function isActiveStatus(status) {
+  return status == null || status === "" || status === "active";
+}
+
 function activeSegments(meta) {
-  return (meta.segments || []).filter((s) => s.status === "active");
+  return (meta.segments || []).filter((s) => s && isActiveStatus(s.status));
+}
+
+function summarizeSegments(meta) {
+  const all = meta.segments || [];
+  const counts = { total: all.length, active: 0, deleted: 0, merged: 0, other: 0 };
+  for (const seg of all) {
+    if (!seg) {
+      counts.other += 1;
+      continue;
+    }
+    if (isActiveStatus(seg.status)) counts.active += 1;
+    else if (seg.status === "deleted") counts.deleted += 1;
+    else if (seg.status === "merged") counts.merged += 1;
+    else counts.other += 1;
+  }
+  return counts;
 }
 
 function nextSegmentId(meta) {
@@ -53,7 +94,9 @@ module.exports = {
   emptyMeta,
   readMeta,
   writeMeta,
+  isActiveStatus,
   activeSegments,
+  summarizeSegments,
   nextSegmentId,
   makeTitle,
 };
