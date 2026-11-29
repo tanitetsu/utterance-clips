@@ -16,6 +16,9 @@ function showTab(name) {
   document.querySelectorAll(".panel").forEach((panel) => {
     panel.classList.toggle("active", panel.id === `panel-${name}`);
   });
+  if (name === "viewer") {
+    requestAnimationFrame(() => scrollActiveIntoView());
+  }
 }
 
 document.querySelectorAll(".tab").forEach((btn) => {
@@ -141,12 +144,33 @@ function renderList() {
   ul.innerHTML = "";
   state.segments.forEach((seg, i) => {
     const li = document.createElement("li");
-    li.className = i === state.index ? "active" : "";
+    li.dataset.index = String(i);
+    if (i === state.index) li.classList.add("active");
     li.innerHTML = `<span class="id">${seg.id}</span> <span class="title"></span>`;
     li.querySelector(".title").textContent = seg.title || "(無題)";
     li.addEventListener("click", () => selectIndex(i, true));
     ul.appendChild(li);
   });
+  scrollActiveIntoView();
+}
+
+function syncActiveListItem() {
+  const ul = $("segment-list");
+  const items = ul.querySelectorAll("li");
+  if (items.length !== state.segments.length) {
+    renderList();
+    return;
+  }
+  items.forEach((li, i) => {
+    li.classList.toggle("active", i === state.index);
+  });
+  scrollActiveIntoView();
+}
+
+function scrollActiveIntoView() {
+  const active = $("segment-list")?.querySelector("li.active");
+  if (!active) return;
+  active.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
 function selectIndex(i, autoplay = false) {
@@ -175,7 +199,7 @@ function selectIndex(i, autoplay = false) {
   $("btn-delete").disabled = false;
   $("btn-merge").disabled = state.index >= state.segments.length - 1;
   $("viewer-status").textContent = `${state.index + 1} / ${state.segments.length}`;
-  renderList();
+  syncActiveListItem();
   if (autoplay) playCurrent();
 }
 
