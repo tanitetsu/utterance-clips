@@ -6,6 +6,8 @@ const { explainOpenAiError } = require("./openaiErrors.cjs");
 
 const MAX_UPLOAD_BYTES = 24 * 1024 * 1024;
 const CHUNK_SEC = 10 * 60;
+/** Prefer staying under the upload limit for ~80–100 min speech without chunking. */
+const API_BITRATE = "32k";
 
 function createClient(apiKey) {
   if (!apiKey) throw new Error("OpenAI API キーが設定されていません");
@@ -14,18 +16,27 @@ function createClient(apiKey) {
 
 /**
  * Transcribe with utterance-level segments.
- * Uses whisper-1 + verbose_json for stable segment timestamps (design §4).
- * Large files are chunked under the 25MB upload limit.
+ * Timestamps are always relative to the same media file we return for cutting
+ * (MP3 sent to the API), never remapped onto a different WAV timeline.
  */
 async function transcribeWav(client, wavPath, workDir, onProgress) {
   const mp3Path = path.join(workDir, "for-api.mp3");
   if (onProgress) onProgress({ stage: "compress", message: "API送信用に圧縮しています…" });
-  await exportMp3ForApi(wavPath, mp3Path, { bitrate: "48k" });
+  await exportMp3ForApi(wavPath, mp3Path, { bitrate: API_BITRATE });
 
   const size = fs.statSync(mp3Path).size;
   if (size <= MAX_UPLOAD_BYTES) {
     if (onProgress) onProgress({ stage: "transcribe", message: "文字起こし中…" });
-    return transcribeFile(client, mp3Path);
+    const part = await transcribeFile(client, mp3Path);
+    return {
+      text: part.text,
+      segments: part.segments.map((seg) => ({
+        ...seg,
+        mediaPath: mp3Path,
+        localStart: seg.start,
+        localEnd: seg.end,
+      })),
+    };
   }
 
   const duration = await probeDurationSec(wavPath);
@@ -34,8 +45,9 @@ async function transcribeWav(client, wavPath, workDir, onProgress) {
     const end = Math.min(duration, start + CHUNK_SEC);
     const chunkWav = path.join(workDir, `chunk-${String(start).padStart(5, "0")}.wav`);
     const chunkMp3 = path.join(workDir, `chunk-${String(start).padStart(5, "0")}.mp3`);
+    // Cut chunk from WAV for export only; Whisper times stay on the chunk MP3.
     await sliceWav(wavPath, chunkWav, start, end);
-    await exportMp3ForApi(chunkWav, chunkMp3, { bitrate: "48k" });
+    await exportMp3ForApi(chunkWav, chunkMp3, { bitrate: API_BITRATE });
     chunks.push({ start, file: chunkMp3 });
   }
 
@@ -51,9 +63,13 @@ async function transcribeWav(client, wavPath, workDir, onProgress) {
     const part = await transcribeFile(client, chunks[i].file);
     for (const seg of part.segments) {
       all.push({
-        ...seg,
+        text: seg.text,
+        // Absolute times are approximate (for meta only); cutting uses local* + mediaPath.
         start: seg.start + chunks[i].start,
         end: seg.end + chunks[i].start,
+        mediaPath: chunks[i].file,
+        localStart: seg.start,
+        localEnd: seg.end,
       });
     }
   }
@@ -93,4 +109,6 @@ async function transcribeFile(client, filePath) {
 module.exports = {
   createClient,
   transcribeWav,
+  API_BITRATE,
+  MAX_UPLOAD_BYTES,
 };

@@ -88,21 +88,34 @@ async function exportMp3ForApi(inputWav, outputMp3, { bitrate = "48k" } = {}) {
   return outputMp3;
 }
 
-async function sliceWav(inputWav, outputWav, startSec, endSec) {
+/**
+ * Accurate cut: decode then seek (-ss after -i). Works for wav/mp3/etc.
+ * Output is always 16 kHz mono PCM wav when outPath ends with .wav.
+ */
+async function sliceAudio(inputPath, outputPath, startSec, endSec) {
   const duration = Math.max(0.05, endSec - startSec);
-  await runFfmpeg([
+  const args = [
     "-y",
-    "-ss",
-    String(startSec),
     "-i",
-    inputWav,
+    inputPath,
+    "-ss",
+    String(Math.max(0, startSec)),
     "-t",
     String(duration),
-    "-c:a",
-    "pcm_s16le",
-    outputWav,
-  ]);
-  return outputWav;
+  ];
+  if (String(outputPath).toLowerCase().endsWith(".wav")) {
+    args.push("-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le");
+  } else {
+    args.push("-c", "copy");
+  }
+  args.push(outputPath);
+  await runFfmpeg(args);
+  return outputPath;
+}
+
+/** @deprecated prefer sliceAudio; kept for callers that already pass wav */
+async function sliceWav(inputWav, outputWav, startSec, endSec) {
+  return sliceAudio(inputWav, outputWav, startSec, endSec);
 }
 
 async function concatWavs(inputPaths, outputWav, { padMs = 0, sampleRate = 16000 } = {}) {
@@ -215,6 +228,7 @@ module.exports = {
   convertToWav,
   collapseLongSilence,
   exportMp3ForApi,
+  sliceAudio,
   sliceWav,
   concatWavs,
   probeDurationSec,

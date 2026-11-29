@@ -5,7 +5,7 @@ const { emptyMeta, writeMeta, makeTitle } = require("./meta.cjs");
 const {
   convertToWav,
   collapseLongSilence,
-  sliceWav,
+  sliceAudio,
 } = require("./ffmpeg.cjs");
 const { createClient, transcribeWav } = require("./transcribe.cjs");
 
@@ -73,7 +73,12 @@ async function runPipeline({
       message: `発話を切り出し中… (${i + 1}/${total})`,
       ratio: 0.7 + (i / total) * 0.25,
     });
-    await sliceWav(cleanedWav, abs, seg.start, seg.end);
+    // Cut from the SAME media Whisper timed (usually API mp3), not cleaned.wav.
+    // Using WAV timestamps from an MP3 transcript causes title/audio mismatch.
+    const mediaPath = seg.mediaPath || cleanedWav;
+    const cutStart = Number.isFinite(seg.localStart) ? seg.localStart : seg.start;
+    const cutEnd = Number.isFinite(seg.localEnd) ? seg.localEnd : seg.end;
+    await sliceAudio(mediaPath, abs, cutStart, cutEnd);
     meta.segments.push({
       id,
       file: rel,
