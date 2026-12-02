@@ -65,7 +65,7 @@ test("runPipeline writes meta.json and clips, and leaves no intermediates", asyn
     ],
   );
 
-  // 長い無音は削られ、2つのクリップで短縮後の音声を覆う。
+  // 2秒の無音は0.18秒のポーズに短縮され、0.3秒のポーズはそのまま残る。
   const clipDurations = [];
   for (const seg of meta.segments) {
     const clip = path.join(projectDir, seg.file);
@@ -73,8 +73,7 @@ test("runPipeline writes meta.json and clips, and leaves no intermediates", asyn
     clipDurations.push(await probeDurationSec(clip));
   }
   const cleaned = clipDurations.reduce((a, b) => a + b, 0);
-  assert.ok(cleaned < 4.6, `long silence should be shortened: clips total ${cleaned}s`);
-  assert.ok(cleaned > 3.3, `the short pause should be kept: clips total ${cleaned}s`);
+  assert.ok(Math.abs(cleaned - 3.48) < 0.15, `clips should total 1 + 0.3 + 1 + 0.18 + 1 = 3.48s, got ${cleaned}s`);
   assert.ok(Math.abs(clipDurations[0] - clipDurations[1]) < 0.15, "clips split the audio in half");
 });
 

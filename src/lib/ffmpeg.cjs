@@ -43,32 +43,116 @@ async function convertToWav(inputPath, outputPath) {
 }
 
 /**
- * Collapse long silences while keeping a short pad (utterance boundary cue).
- * short pauses below longSilenceSec are left intact by stop_duration.
+ * minSec 秒以上の無音を [開始, 終了]（秒）の組で返す。ファイル末尾まで
+ * 続く無音は end === null になる。
+ */
+async function detectSilences(inputPath, { minSec, silenceDb }) {
+  const stderr = await runFfmpeg([
+    "-i",
+    inputPath,
+    "-af",
+    `silencedetect=noise=${silenceDb}dB:d=${minSec}`,
+    "-f",
+    "null",
+    "-",
+  ]);
+  const silences = [];
+  let start = null;
+  for (const line of stderr.split(/\r?\n/)) {
+    const match = line.match(/silence_(start|end): (-?[\d.]+)/);
+    if (!match) continue;
+    if (match[1] === "start") {
+      start = Math.max(0, Number(match[2]));
+    } else if (start !== null) {
+      silences.push([start, Number(match[2])]);
+      start = null;
+    }
+  }
+  if (start !== null) silences.push([start, null]);
+  return silences;
+}
+
+/**
+ * longSilenceSec 秒以上の無音を keepSilenceSec 秒のポーズに短縮する。ポーズは
+ * 次の発話の直前に置く。これより短いポーズはそのまま残す。
+ * silenceremove ではできない: stop_silence は stop_duration に上乗せして残るため、
+ * ポーズが longSilenceSec + keepSilenceSec 秒になってしまう。
+ * まず無音を検出し、音声を「残す区間」と「削る区間」に交互に分けて、残す側だけを
+ * 1パスでつなぎ直す。
  */
 async function collapseLongSilence(inputWav, outputWav, {
   longSilenceSec = 0.8,
   keepSilenceSec = 0.18,
   silenceDb = -40,
 } = {}) {
-  const filter = [
-    `silenceremove=start_periods=0:start_silence=0`,
-    `stop_periods=-1`,
-    `stop_duration=${longSilenceSec}`,
-    `stop_threshold=${silenceDb}dB`,
-    `stop_silence=${keepSilenceSec}`,
-  ].join(":");
+  let silences = await detectSilences(inputWav, { minSec: longSilenceSec, silenceDb });
+  if (silences.some(([, end]) => end === null)) {
+    // ファイル末尾まで続く無音は、ffmpeg によっては終了位置が報告されないことがある。
+    const totalSec = await probeDurationSec(inputWav);
+    silences = silences.map(([start, end]) => [start, end === null ? totalSec : end]);
+  }
 
-  await runFfmpeg([
-    "-y",
-    "-i",
-    inputWav,
-    "-af",
-    filter,
-    "-c:a",
-    "pcm_s16le",
-    outputWav,
-  ]);
+  // 削る区間。両端は無音の内側にあり、下のグラフの 10 ms フレームに合わせて
+  // ずらす。発話は削られず、残るポーズは keepSilenceSec〜keepSilenceSec + 20 ms になる。
+  const snapUp = (sec) => Math.ceil(sec * 100 - 1e-6) / 100;
+  const snapDown = (sec) => Math.floor(sec * 100 + 1e-6) / 100;
+  const drops = [];
+  for (const [start, end] of silences) {
+    const from = snapUp(start);
+    const to = snapDown(end - keepSilenceSec);
+    // 残すポーズより短い無音には触らない。
+    if (to > from && (!drops.length || from > drops[drops.length - 1][1])) drops.push([from, to]);
+  }
+
+  if (drops.length === 0) {
+    fs.copyFileSync(inputWav, outputWav);
+    return outputWav;
+  }
+
+  // asegment はタイムスタンプごとに1出力と、最初のタイムスタンプより前の音声用に
+  // 1出力を作る。出力は「残す」「削る」が交互になる。
+  const timestamps = drops.flat();
+  const startsKept = timestamps[0] !== 0;
+  if (!startsKept) timestamps.shift();
+  const padCount = timestamps.length + 1;
+  const kept = [];
+  const removed = [];
+  for (let i = 0; i < padCount; i += 1) {
+    ((i % 2 === 0) === startsKept ? kept : removed).push(i);
+  }
+
+  const scriptFile = path.join(path.dirname(outputWav), `_trim_${Date.now()}.txt`);
+  try {
+    // グラフはファイルで渡す: 長い録音には無音が数百か所あり、Windows の
+    // コマンドライン長の上限を超えるため。
+    const pads = Array.from({ length: padCount }, (_, i) => `[g${i}]`).join("");
+    const graph = [
+      `[0:a]asetnsamples=n=160:p=0,asegment=timestamps=${timestamps.join("|")}${pads}`,
+      ...removed.map((i) => `[g${i}]anullsink`),
+      ...kept.map((i) => `[g${i}]asetpts=PTS-STARTPTS[k${i}]`),
+      `${kept.map((i) => `[k${i}]`).join("")}concat=n=${kept.length}:v=0:a=1[out]`,
+    ].join(";");
+    fs.writeFileSync(scriptFile, graph, "utf8");
+
+    await runFfmpeg([
+      "-y",
+      "-i",
+      inputWav,
+      "-filter_complex_script",
+      scriptFile,
+      "-map",
+      "[out]",
+      "-c:a",
+      "pcm_s16le",
+      outputWav,
+    ]);
+  } finally {
+    try {
+      fs.unlinkSync(scriptFile);
+    } catch {
+      /* ignore */
+    }
+  }
   return outputWav;
 }
 
