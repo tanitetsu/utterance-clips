@@ -10,7 +10,6 @@ const {
   mergeSegments,
   listActiveForUi,
 } = require("../src/lib/editOps.cjs");
-const { readMeta } = require("../src/lib/meta.cjs");
 
 let mainWindow = null;
 const userDataDir = () => getUserDataDir(app);
@@ -146,5 +145,3 @@ ipcMain.handle("project:merge", async (_e, { projectDir, leftId, rightId }) => {
 ipcMain.handle("project:reveal", async (_e, projectDir) => {
   if (projectDir && fs.existsSync(projectDir)) shell.openPath(projectDir);
 });
-
-ipcMain.handle("project:readMeta", async (_e, projectDir) => readMeta(projectDir));

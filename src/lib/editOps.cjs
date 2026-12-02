@@ -12,7 +12,11 @@ const {
 const { concatWavs } = require("./ffmpeg.cjs");
 const { ensureDir } = require("./paths.cjs");
 
-function archiveFile(projectDir, relFile) {
+/**
+ * 音声を audio/_archived/ へ移す。移せたものは `moved` に記録し、
+ * restoreMovedFiles() で元に戻せるようにする。
+ */
+function archiveFile(projectDir, relFile, moved = []) {
   const src = path.join(projectDir, relFile);
   if (!fs.existsSync(src)) return null;
   const archivedDir = ensureDir(path.join(projectDir, "audio", "_archived"));
@@ -26,7 +30,36 @@ function archiveFile(projectDir, relFile) {
     i += 1;
   }
   fs.renameSync(src, finalDest);
+  moved.push({ from: src, to: finalDest });
   return path.relative(projectDir, finalDest).replace(/\\/g, "/");
+}
+
+/**
+ * アーカイブへ移した音声を元の位置へ戻す。meta.json は writeMeta() の最後の
+ * リネームでだけ置き換わるため、書き込みに失敗したあとも元のパスを指したまま。
+ * そのとおりの配置に戻す。戻せなかった移動を返す。
+ */
+function restoreMovedFiles(moved) {
+  const failures = [];
+  for (const { from, to } of [...moved].reverse()) {
+    try {
+      fs.renameSync(to, from);
+    } catch {
+      failures.push(`${to} → ${from}`);
+    }
+  }
+  return failures;
+}
+
+/**
+ * meta.json は更新前のままなので、戻せなかったファイルは画面に出して
+ * 利用者に元の位置へ戻してもらう（中途半端な active を黙って残さない）。
+ */
+function rollbackError(err, failures) {
+  if (failures.length === 0) return err;
+  return new Error(
+    `${err.message}（元に戻せなかったファイルがあります。meta.json は更新前の内容です。次のファイルを元の位置へ移動してください: ${failures.join("、")}）`,
+  );
 }
 
 function updateTitle(projectDir, segmentId, title) {
@@ -42,12 +75,18 @@ function deleteSegment(projectDir, segmentId) {
   const meta = readMeta(projectDir);
   const seg = meta.segments.find((s) => s.id === segmentId && isActiveStatus(s.status));
   if (!seg) throw new Error(`セグメントが見つかりません: ${segmentId}`);
-  seg.status = "deleted";
-  if (seg.file) {
-    const archived = archiveFile(projectDir, seg.file);
-    if (archived) seg.archivedFile = archived;
+  // 失敗時は meta もファイルもロールバック（design §6.4-5 と同じ規則）
+  const moved = [];
+  try {
+    seg.status = "deleted";
+    if (seg.file) {
+      const archived = archiveFile(projectDir, seg.file, moved);
+      if (archived) seg.archivedFile = archived;
+    }
+    writeMeta(projectDir, meta);
+  } catch (err) {
+    throw rollbackError(err, restoreMovedFiles(moved));
   }
-  writeMeta(projectDir, meta);
   return meta;
 }
 
@@ -85,17 +124,14 @@ async function mergeSegments(projectDir, leftId, rightId, { padMs = 200, titleMa
     mergedFrom: [left.id, right.id],
   };
 
-  // Snapshot for rollback
-  const leftStatus = left.status;
-  const rightStatus = right.status;
-  const leftFile = left.file;
-  const rightFile = right.file;
-
+  // ここから先で失敗したらすべて取り消す: 新規ファイルを削除し、アーカイブへ
+  // 移した元ファイルを戻して、meta.json（まだ未更新）の内容どおりにする。
+  const moved = [];
   try {
+    const archivedLeft = archiveFile(projectDir, left.file, moved);
+    const archivedRight = archiveFile(projectDir, right.file, moved);
     left.status = "merged";
     right.status = "merged";
-    const archivedLeft = archiveFile(projectDir, leftFile);
-    const archivedRight = archiveFile(projectDir, rightFile);
     if (archivedLeft) left.archivedFile = archivedLeft;
     if (archivedRight) right.archivedFile = archivedRight;
 
@@ -110,9 +146,7 @@ async function mergeSegments(projectDir, leftId, rightId, { padMs = 200, titleMa
     } catch {
       /* ignore */
     }
-    left.status = leftStatus;
-    right.status = rightStatus;
-    throw err;
+    throw rollbackError(err, restoreMovedFiles(moved));
   }
 
   return meta;

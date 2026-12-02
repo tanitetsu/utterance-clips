@@ -1,11 +1,12 @@
 const fs = require("fs");
 const path = require("path");
 
-function emptyMeta({ sourceFile, projectDir }) {
+// projectDir はあえて保存しない: フォルダは移動でき、視聴画面には開いた時点の
+// パスを渡すため。
+function emptyMeta({ sourceFile }) {
   return {
     version: 1,
     sourceFile: path.basename(sourceFile),
-    projectDir,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     segments: [],

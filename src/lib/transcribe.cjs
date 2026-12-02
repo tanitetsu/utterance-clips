@@ -18,14 +18,19 @@ function createClient(apiKey) {
  * Transcribe with utterance-level segments.
  * Timestamps are always relative to the same media file we return for cutting
  * (MP3 sent to the API), never remapped onto a different WAV timeline.
+ * `maxUploadBytes` / `chunkSec` は本番と同じ上限を既定値にしてある。テストで
+ * 短い音声でも分割送信の経路を通せるようにするための差し替え口。
  */
-async function transcribeWav(client, wavPath, workDir, onProgress) {
+async function transcribeWav(client, wavPath, workDir, onProgress, {
+  maxUploadBytes = MAX_UPLOAD_BYTES,
+  chunkSec = CHUNK_SEC,
+} = {}) {
   const mp3Path = path.join(workDir, "for-api.mp3");
   if (onProgress) onProgress({ stage: "compress", message: "API送信用に圧縮しています…" });
   await exportMp3ForApi(wavPath, mp3Path, { bitrate: API_BITRATE });
 
   const size = fs.statSync(mp3Path).size;
-  if (size <= MAX_UPLOAD_BYTES) {
+  if (size <= maxUploadBytes) {
     if (onProgress) onProgress({ stage: "transcribe", message: "文字起こし中…" });
     const part = await transcribeFile(client, mp3Path);
     return {
@@ -41,8 +46,8 @@ async function transcribeWav(client, wavPath, workDir, onProgress) {
 
   const duration = await probeDurationSec(wavPath);
   const chunks = [];
-  for (let start = 0; start < duration; start += CHUNK_SEC) {
-    const end = Math.min(duration, start + CHUNK_SEC);
+  for (let start = 0; start < duration; start += chunkSec) {
+    const end = Math.min(duration, start + chunkSec);
     const chunkWav = path.join(workDir, `chunk-${String(start).padStart(5, "0")}.wav`);
     const chunkMp3 = path.join(workDir, `chunk-${String(start).padStart(5, "0")}.mp3`);
     // Cut chunk from WAV for export only; Whisper times stay on the chunk MP3.
